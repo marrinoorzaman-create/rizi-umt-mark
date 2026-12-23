@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://marrinoorzaman-create.github.io/rizi-umt-mark/sitemap.xml
