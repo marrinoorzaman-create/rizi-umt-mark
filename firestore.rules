@@ -1,0 +1,41 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return signedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email.lower() == 'marririzwan490@gmail.com';
+    }
+
+    match /listings/{listingId} {
+      allow read: if true;
+      allow create: if signedIn();
+      allow update: if isOwner() ||
+        (signedIn() &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['views', 'flagged', 'flagReason', 'responses']));
+      allow delete: if isOwner();
+    }
+
+    match /chats/{chatId} {
+      allow read: if isOwner() ||
+        (signedIn() && resource.data.buyerUid == request.auth.uid);
+      allow create: if signedIn() &&
+        request.resource.data.buyerUid == request.auth.uid;
+      allow update: if isOwner() ||
+        (signedIn() && resource.data.buyerUid == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['paymentProof', 'messages']));
+      allow delete: if isOwner();
+    }
+
+    match /settings/{documentId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+  }
+}

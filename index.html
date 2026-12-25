@@ -1085,14 +1085,12 @@
 
       <!-- PIN Gate -->
       <div id="adminLocked" class="card" style="text-align:center;padding:30px 20px;">
-        <h3 style="margin:0 0 6px;">Owner Panel Locked</h3>
-        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">Apna Live Profit, Pending SadaPay Proofs aur Listings control dekhne ke liye PIN darj karein (default: <span class="mono">1234</span>).</p>
+        <h3 style="margin:0 0 6px;">Owner Panel Protected</h3>
+        <p style="margin:0 0 14px;font-size:13px;color:var(--muted);">Sign in with the authorized Google account to manage payments and listings.</p>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-          <label for="adminPin" class="sr-only">Owner PIN</label>
-          <input id="adminPin" class="input mono" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (1234)" style="width:140px;text-align:center;" />
-          <button type="button" id="unlockBtn" class="btn btn-brand">Unlock Panel</button>
+          <button type="button" id="ownerSignInBtn" class="btn btn-brand">Sign in with Google</button>
         </div>
-        <div class="hint" style="margin-top:10px;">Security tip: Public launch ke baad code mein <code>ADMIN_PIN</code> zaroor change karein aur Firebase Auth enable karein.</div>
+        <div id="ownerAuthStatus" class="hint" style="margin-top:10px;">Firebase Google sign-in is required.</div>
       </div>
 
       <!-- Unlocked Admin Dashboard -->
@@ -1208,18 +1206,10 @@
           <ol style="margin:0 0 10px;padding-left:18px;font-size:12.5px;color:var(--muted);line-height:1.7;">
             <li>Open Firebase Console → Project <strong>rizi-umt-mart</strong> → Project Settings → Your apps (Web app) and copy <code>apiKey</code>.</li>
             <li>Open <code>index.html</code> in your GitHub repo and replace <code>YOUR_FIREBASE_API_KEY_HERE</code> with your real <code>apiKey</code>.</li>
-            <li>In Firebase Console → <strong>Firestore Database</strong> → <strong>Create Database</strong> (if not created) → paste the starter rules below and click <strong>Publish</strong>.</li>
+            <li>In Firebase Console → <strong>Firestore Database → Rules</strong>, publish the secure <code>firestore.rules</code> file from this repository.</li>
             <li>Photos upload directly into Firestore (compressed under 200 KB) — works on the <strong>FREE Spark plan</strong> with no paid Storage needed!</li>
           </ol>
-          <pre class="code-box">rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /listings/{docId} { allow read, write: if true; }
-    match /chats/{docId}    { allow read, write: if true; }
-    match /settings/{docId} { allow read, write: if true; }
-  }
-}</pre>
-          <div class="hint" style="margin-top:8px;">Important: Above starter rules launch your live MVP immediately. Once traffic grows, add Firebase Authentication so only the owner account can approve payments or delete listings.</div>
+          <div class="hint" style="margin-top:8px;">Enable Anonymous and Google authentication, authorize <code>marrinoorzaman-create.github.io</code>, then publish <code>firestore.rules</code>. The Owner panel will accept only <code>marririzwan490@gmail.com</code>.</div>
         </div>
       </div>
     </section>
@@ -1451,8 +1441,12 @@ service cloud.firestore {
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
     import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-analytics.js";
     import {
+      getAuth, GoogleAuthProvider, signInWithPopup, signInAnonymously,
+      onAuthStateChanged, signOut
+    } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+    import {
       getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc,
-      onSnapshot, query, orderBy, increment, arrayUnion, serverTimestamp, writeBatch
+      onSnapshot, query, where, orderBy, increment, arrayUnion, serverTimestamp, writeBatch
     } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 
     // =========================================================================
@@ -1470,7 +1464,7 @@ service cloud.firestore {
     };
 
     const SADAPAY_NUM = "03323859066";
-    const ADMIN_PIN = "0829"; // Change this before sharing publicly!
+    const ADMIN_EMAIL = "marririzwan490@gmail.com";
     const LOCAL_KEY = "rizi_umt_mark_live_v1";
     const SAVED_KEY = "rizi_umt_mark_saved_ids";
     const THEME_KEY = "rizi_umt_mark_theme";
@@ -1649,6 +1643,7 @@ service cloud.firestore {
 
     // App State
     let db = null;
+    let auth = null;
     let isLive = false;
     let viewedInSession = new Set();
 
@@ -1847,6 +1842,21 @@ service cloud.firestore {
         const app = initializeApp(FIREBASE_CONFIG);
         try { getAnalytics(app); } catch (_) { /* Safe if ad-blocker enabled */ }
         db = getFirestore(app);
+        auth = getAuth(app);
+        onAuthStateChanged(auth, user => {
+          const owner = Boolean(user && user.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
+          ui.adminUnlocked = owner;
+          if (ui.tab === "admin") renderAdmin();
+          const status = document.getElementById("ownerAuthStatus");
+          if (status) {
+            status.textContent = owner
+              ? "Authorized owner account signed in."
+              : user
+                ? "Signed in, but this account is not authorized for the Owner panel."
+                : "Firebase Google sign-in is required.";
+          }
+        });
+        signInAnonymously(auth).catch(() => {});
         isLive = true;
         setBanner("live", "LIVE · Connected to Firebase Firestore (" + FIREBASE_CONFIG.projectId + ") — Photos, Deals & Profit sync in real time!");
 
@@ -1891,7 +1901,14 @@ service cloud.firestore {
         });
 
         // Subscribe to deals / chats
-        const qChats = query(collection(db, "chats"), orderBy("createdAt", "desc"));
+        const chatQuery = auth.currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+          ? query(collection(db, "chats"), orderBy("createdAt", "desc"))
+          : query(
+              collection(db, "chats"),
+              where("buyerUid", "==", auth.currentUser?.uid || ""),
+              orderBy("createdAt", "desc")
+            );
+        const qChats = chatQuery;
         onSnapshot(qChats, snap => {
           state.chats = snap.docs.map(d => {
             const data = d.data();
@@ -1975,6 +1992,7 @@ service cloud.firestore {
       const price = Number(customPrice ?? listing.price) || 0;
       const fee = calcFee(price, state.feeRate);
       const payload = {
+        buyerUid: auth?.currentUser?.uid || null,
         listingId: listing.id,
         title: listing.title,
         otherUser: customUser || listing.user,
@@ -2311,7 +2329,11 @@ service cloud.firestore {
         ? `<button type="button" id="lockAdminBtn" class="btn btn-outline">Lock Panel</button>`
         : "";
       const lockBtn = document.getElementById("lockAdminBtn");
-      if (lockBtn) lockBtn.addEventListener("click", () => { ui.adminUnlocked = false; renderAdmin(); });
+      if (lockBtn) lockBtn.addEventListener("click", async () => {
+        if (auth) await signOut(auth).catch(() => {});
+        ui.adminUnlocked = false;
+        renderAdmin();
+      });
 
       document.getElementById("adminLocked").classList.toggle("hidden", ui.adminUnlocked);
       document.getElementById("adminOpen").classList.toggle("hidden", !ui.adminUnlocked);
@@ -2904,18 +2926,20 @@ service cloud.firestore {
     });
 
     // Admin Controls
-    document.getElementById("unlockBtn").addEventListener("click", () => {
-      if (document.getElementById("adminPin").value.trim() === ADMIN_PIN) {
-        ui.adminUnlocked = true;
-        document.getElementById("adminPin").value = "";
-        renderAdmin();
-        toast("Owner & Profit Panel unlocked!");
-      } else {
-        toast("Wrong PIN (default: 1234)");
+    document.getElementById("ownerSignInBtn").addEventListener("click", async () => {
+      if (!auth) {
+        toast("Firebase is not connected.");
+        return;
       }
-    });
-    document.getElementById("adminPin").addEventListener("keydown", e => {
-      if (e.key === "Enter") document.getElementById("unlockBtn").click();
+      try {
+        const result = await signInWithPopup(auth, new GoogleAuthProvider());
+        if (!result.user.email || result.user.email.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+          await signOut(auth);
+          toast("This Google account is not authorized.");
+        }
+      } catch (err) {
+        toast("Owner sign-in failed: " + err.message);
+      }
     });
 
     document.querySelectorAll(".fee-btn").forEach(b => b.addEventListener("click", async () => {
